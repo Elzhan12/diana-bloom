@@ -116,7 +116,7 @@ const REVIEWS = [
 
 const WHATSAPP = '77007368278';
 const FALLBACK_IMAGE = 'assets/flowers/flower_1769088803_69722723cc9da.jpg';
-const state = { query: '', price: 'all', category: 'all', sort: 'default', reviewsShown: 6, products: BUNDLED.slice(), categories: [] };
+const state = { query: '', price: 'all', category: 'all', sort: 'default', reviewsShown: 6, products: BUNDLED.slice(), categories: [], cart: [] };
 
 const $ = (sel) => document.querySelector(sel);
 const grid = $('#grid');
@@ -187,7 +187,7 @@ function cardTemplate(product) {
         <span class="card__price">${money(product.price)}</span>
         <div class="card__actions">
           <button class="card__btn" data-open="${esc(product.id)}">Подробнее</button>
-          <a class="card__btn card__btn--order" href="${esc(orderLink(product))}" target="_blank" rel="noopener">Заказать</a>
+          <button class="card__btn card__btn--order" data-add="${esc(product.id)}">В корзину</button>
         </div>
       </div>
     </div>
@@ -200,6 +200,9 @@ function render() {
   empty.hidden = list.length > 0;
   grid.querySelectorAll('[data-open]').forEach((btn) => {
     btn.addEventListener('click', () => openModal(btn.dataset.open));
+  });
+  grid.querySelectorAll('[data-add]').forEach((btn) => {
+    btn.addEventListener('click', () => addToCart(btn.dataset.add));
   });
 }
 
@@ -247,7 +250,115 @@ function renderReviews() {
 
 const modal = $('#modal');
 const orderModal = $('#orderModal');
-let orderProduct = null;
+const cartModal = $('#cartModal');
+const CART_KEY = 'diana_cart_v1';
+let checkoutItems = [];
+let checkoutFromCart = false;
+
+try {
+  const saved = JSON.parse(localStorage.getItem(CART_KEY) || '[]');
+  if (Array.isArray(saved)) {
+    state.cart = saved.filter((line) => line && line.id != null && line.qty > 0).map((line) => ({ id: line.id, qty: Math.min(99, Math.max(1, Number(line.qty) || 1)) }));
+  }
+} catch (_) { state.cart = []; }
+updateCartBadge();
+
+function cartProducts() {
+  return state.cart.map((line) => {
+    const product = state.products.find((p) => String(p.id) === String(line.id));
+    return product ? { product, qty: line.qty } : null;
+  }).filter(Boolean);
+}
+
+function cartTotal() {
+  return cartProducts().reduce((sum, line) => sum + line.product.price * line.qty, 0);
+}
+
+function saveCart() {
+  try { localStorage.setItem(CART_KEY, JSON.stringify(state.cart)); } catch (_) { /* ignore */ }
+  updateCartBadge();
+}
+
+function updateCartBadge() {
+  const count = state.cart.reduce((sum, line) => sum + line.qty, 0);
+  const badge = $('#cartCount');
+  if (!badge) return;
+  badge.textContent = String(count);
+  badge.hidden = count === 0;
+}
+
+function addToCart(id, qty) {
+  const product = state.products.find((p) => String(p.id) === String(id));
+  if (!product) return;
+  const line = state.cart.find((l) => String(l.id) === String(id));
+  const add = Math.max(1, qty || 1);
+  if (line) line.qty = Math.min(99, line.qty + add);
+  else state.cart.push({ id: product.id, qty: Math.min(99, add) });
+  saveCart();
+  renderCart();
+  openCart();
+}
+
+function setQty(id, qty) {
+  const line = state.cart.find((l) => String(l.id) === String(id));
+  if (!line) return;
+  line.qty = Math.max(1, Math.min(99, qty));
+  saveCart();
+  renderCart();
+}
+
+function removeFromCart(id) {
+  state.cart = state.cart.filter((l) => String(l.id) !== String(id));
+  saveCart();
+  renderCart();
+}
+
+function renderCart() {
+  const box = $('#cartItems');
+  if (!box) return;
+  const lines = cartProducts();
+  $('#cartEmpty').hidden = lines.length > 0;
+  $('#cartCheckout').disabled = lines.length === 0;
+  $('#cartTotal').textContent = money(cartTotal());
+  box.innerHTML = lines.map((line) => `
+    <div class="cart__row">
+      <img src="${esc(line.product.image)}" alt="" />
+      <div class="cart__info">
+        <span class="cart__name">${esc(line.product.name)}</span>
+        <span class="cart__price">${money(line.product.price)}</span>
+      </div>
+      <div class="cart__qty">
+        <button type="button" data-dec="${esc(line.product.id)}" aria-label="Меньше">−</button>
+        <span>${line.qty}</span>
+        <button type="button" data-inc="${esc(line.product.id)}" aria-label="Больше">+</button>
+      </div>
+      <button class="cart__remove" type="button" data-remove="${esc(line.product.id)}" aria-label="Удалить">✕</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-inc]').forEach((btn) => btn.addEventListener('click', () => {
+    const line = state.cart.find((l) => String(l.id) === btn.dataset.inc);
+    if (line) setQty(line.id, line.qty + 1);
+  }));
+  box.querySelectorAll('[data-dec]').forEach((btn) => btn.addEventListener('click', () => {
+    const line = state.cart.find((l) => String(l.id) === btn.dataset.dec);
+    if (line) setQty(line.id, line.qty - 1);
+  }));
+  box.querySelectorAll('[data-remove]').forEach((btn) => btn.addEventListener('click', () => removeFromCart(btn.dataset.remove)));
+}
+
+function openCart() {
+  renderCart();
+  cartModal.hidden = false;
+  document.body.style.overflow = 'hidden';
+  cartModal.querySelector('.modal__close').focus();
+}
+
+function closeCart() {
+  cartModal.hidden = true;
+  if (modal.hidden && orderModal.hidden) document.body.style.overflow = '';
+}
+
+cartModal.querySelectorAll('[data-close-cart]').forEach((el) => el.addEventListener('click', closeCart));
+$('#cartBtn').addEventListener('click', openCart);
 
 function openModal(id) {
   const product = state.products.find((p) => String(p.id) === String(id));
@@ -267,23 +378,38 @@ function openModal(id) {
 
 function closeModal() {
   modal.hidden = true;
-  if (orderModal.hidden) document.body.style.overflow = '';
+  if (orderModal.hidden && cartModal.hidden) document.body.style.overflow = '';
 }
 
 modal.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', closeModal));
+$('#modalAdd').addEventListener('click', () => addToCart(modal.dataset.product, 1));
 
-function openOrder() {
-  const product = state.products.find((p) => String(p.id) === String($('#modal').dataset.product));
-  if (!product) return;
-  orderProduct = product;
-  $('#orderTitle').textContent = 'Заказ «' + product.name + '»';
-  $('#orderPrice').textContent = money(product.price);
+function checkoutText() {
+  if (!checkoutItems.length) return '';
+  if (checkoutItems.length === 1) {
+    const line = checkoutItems[0];
+    return 'Здравствуйте! Хочу заказать букет «' + line.product.name + '» × ' + line.qty + ' за ' + money(line.product.price * line.qty) + '.';
+  }
+  const lines = checkoutItems.map((line) => '• ' + line.product.name + ' × ' + line.qty + ' — ' + money(line.product.price * line.qty));
+  const total = checkoutItems.reduce((sum, line) => sum + line.product.price * line.qty, 0);
+  return 'Здравствуйте! Хочу заказать:\n' + lines.join('\n') + '\nИтого: ' + money(total);
+}
+
+function startCheckout(lines, fromCart) {
+  const items = (lines || []).filter((line) => line && line.product && line.qty > 0);
+  if (!items.length) return;
+  checkoutItems = items.map((line) => ({ product: line.product, qty: line.qty }));
+  checkoutFromCart = !!fromCart;
+  const total = checkoutItems.reduce((sum, line) => sum + line.product.price * line.qty, 0);
+  $('#orderTitle').textContent = checkoutItems.length === 1 ? 'Заказ «' + checkoutItems[0].product.name + '»' : 'Ваш заказ';
+  $('#orderPrice').textContent = money(total);
   $('#orderForm').hidden = false;
   $('#orderSuccess').hidden = true;
   $('#orderError').hidden = true;
   $('#orderWhatsFallback').hidden = true;
   $('#orderForm').reset();
   closeModal();
+  closeCart();
   orderModal.hidden = false;
   document.body.style.overflow = 'hidden';
   orderModal.querySelector('.modal__close').focus();
@@ -291,22 +417,23 @@ function openOrder() {
 
 function closeOrder() {
   orderModal.hidden = true;
-  if (modal.hidden) document.body.style.overflow = '';
+  if (modal.hidden && cartModal.hidden) document.body.style.overflow = '';
 }
 
 orderModal.querySelectorAll('[data-close-order]').forEach((el) => el.addEventListener('click', closeOrder));
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!orderModal.hidden) closeOrder();
+  if (!cartModal.hidden) closeCart();
+  else if (!orderModal.hidden) closeOrder();
   else if (!modal.hidden) closeModal();
 });
 
-$('#modalOrder').addEventListener('click', openOrder);
+$('#cartCheckout').addEventListener('click', () => startCheckout(cartProducts(), true));
 
 $('#orderForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!orderProduct) return;
+  if (!checkoutItems.length) return;
   const btn = $('#orderSubmit');
   const error = $('#orderError');
   error.hidden = true;
@@ -322,7 +449,7 @@ $('#orderForm').addEventListener('submit', async (e) => {
         phone: $('#oPhone').value.trim(),
         address: $('#oAddress').value.trim(),
         comment: $('#oComment').value.trim(),
-        items: [{ product_id: orderProduct.id, qty: 1 }]
+        items: checkoutItems.map((line) => ({ product_id: line.product.id, qty: line.qty }))
       })
     });
     const data = await res.json().catch(() => null);
@@ -330,11 +457,17 @@ $('#orderForm').addEventListener('submit', async (e) => {
     $('#orderNumber').textContent = data.order.number;
     $('#orderForm').hidden = true;
     $('#orderSuccess').hidden = false;
-    orderProduct = null;
+    if (checkoutFromCart) {
+      state.cart = [];
+      saveCart();
+      renderCart();
+    }
+    checkoutItems = [];
+    checkoutFromCart = false;
   } catch (err) {
     error.textContent = 'Онлайн-заказ сейчас недоступен. Напишите нам в WhatsApp — примем заказ вручную.';
     error.hidden = false;
-    $('#orderWhatsFallback').href = orderLink(orderProduct);
+    $('#orderWhatsFallback').href = 'https://wa.me/' + WHATSAPP + '?text=' + encodeURIComponent(checkoutText());
     $('#orderWhatsFallback').hidden = false;
   } finally {
     btn.disabled = false;
